@@ -19,6 +19,7 @@ from docpilot.agent.graph import _cites, build_graph, doc_url
 from docpilot.agent.prompts import EXTRACT_SCHEMAS, EXTRACT_SYSTEM, SUMMARY_SCHEMA, SUMMARY_SYSTEM
 from docpilot.cache.keys import answer_key
 from docpilot.config import settings
+from docpilot.ingest.pipeline import section_order
 
 log = structlog.get_logger()
 
@@ -105,6 +106,9 @@ class DocPilot:
         hits = await asyncio.to_thread(self.store.by_doc, doc_path, heading)
         if not hits:
             raise KeyError(f"no indexed text for {doc_path}" + (f" > {heading}" if heading else ""))
+        # the index has no page positions and returns headings alphabetically: take the order from the page
+        order = await asyncio.to_thread(section_order, doc_path, self.ingest_cfg["corpus_dir"])
+        hits.sort(key=lambda h: order.get(h.meta["heading_path"], len(order)))
         return "\n\n".join(h.text for h in hits), hits
 
     # ------------------------------------------------------------- summarize

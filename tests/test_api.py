@@ -137,6 +137,26 @@ def test_summarize_and_extract_with_scripted_llm(client, monkeypatch):
     assert client.post("/ask", json=q).headers["x-cache"] == "HIT"
 
 
+def test_summarize_and_extract_read_the_page_top_to_bottom(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(llm, "available", lambda: True)
+    sent = []
+
+    async def complete_json(messages, schema, name="output", max_tokens=700):
+        sent.append(messages[-1]["content"])
+        return {"summary": "s", "key_points": []}, llm.Usage()
+
+    monkeypatch.setattr(llm, "complete_json", complete_json)
+    doc = {"doc_path": "fastapi/tutorial/path-params.md", "use_cache": False}
+    headings = ["Path Parameters\n", "Path Parameters > Path parameters with types\n", "Path Parameters > Order matters\n"]
+    for path, extra in (("/summarize", {}), ("/extract", {"schema": "endpoint"})):
+        assert client.post(path, json={**doc, **extra}).status_code == 200
+        at = [sent[-1].index(h) for h in headings]
+        assert at == sorted(at), path
+    # without the source pages (an index copied to another machine) it still answers
+    client.svc.ingest_cfg["corpus_dir"] = tmp_path / "gone"
+    assert client.post("/summarize", json=doc).status_code == 200
+
+
 def test_documents_lists_docs_with_sections(client):
     docs = client.get("/documents").json()
     paths = {d["doc_path"] for d in docs}
