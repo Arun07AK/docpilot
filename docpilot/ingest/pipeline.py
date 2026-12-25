@@ -141,6 +141,8 @@ async def ingest(store, embedder, chunk_tokens: int | None = None, overlap: int 
         store.add(new, vectors)
         store.persist()
         stats.timings["index_s"] = time.perf_counter() - t1
+    elif stale:  # only deletions: save them, or the deleted docs come back on restart
+        store.persist()
     if on_chunks is not None:
         res = on_chunks(chunks)
         if asyncio.iscoroutine(res):

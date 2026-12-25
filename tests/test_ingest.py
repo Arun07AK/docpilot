@@ -109,3 +109,9 @@ async def test_incremental_ingest_skips_unchanged_and_removes_stale(mini_corpus,
     assert store.count() == first.chunks
     reloaded = FaissStore(tmp_path / "idx")
     assert reloaded.ids() == store.ids()
+
+    # nothing new, one doc gone: the deletion must survive a restart too
+    (mini_corpus / "fastapi/docs/en/docs/tutorial/cors.md").unlink()
+    deleted = await ingest(store, fake_embedder, 64, 8, workers=1, corpus_dir=mini_corpus)
+    assert deleted.new == 0 and deleted.removed == 1
+    assert FaissStore(tmp_path / "idx").ids() == store.ids()
