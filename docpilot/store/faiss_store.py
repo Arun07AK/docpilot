@@ -9,12 +9,16 @@ hashes) map to int64 FAISS ids. Metadata and text sit in a JSON sidecar.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
-try:  # macOS: faiss and torch each bundle libomp; loading faiss's first segfaults torch (exit 139).
-    import torch  # noqa: F401  load torch's OpenMP first, then faiss reuses the loaded runtime
-except ImportError:  # API image without torch (OpenAI embeddings only)
-    pass
+# macOS: faiss and torch each bundle libomp; loading faiss's first segfaults torch (exit 139).
+# Linux does not need this, and importing torch costs seconds in runs that never embed.
+if sys.platform == "darwin":
+    try:
+        import torch  # noqa: F401  load torch's OpenMP first, then faiss reuses the loaded runtime
+    except ImportError:  # API image without torch (OpenAI embeddings only)
+        pass
 import faiss
 import numpy as np
 
