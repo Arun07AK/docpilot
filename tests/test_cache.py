@@ -8,6 +8,10 @@ import pytest
 from docpilot.cache.fallback import FallbackCache
 from docpilot.cache.keys import answer_key, normalise_question
 from docpilot.cache.memory import MemoryCache
+from docpilot.config import settings
+from docpilot.db.repo import MemoryRepo
+from docpilot.service import DocPilot
+from docpilot.store.faiss_store import FaissStore
 
 
 class Clock:
@@ -70,6 +74,34 @@ async def test_fallback_switches_to_memory_and_backs_off_then_recovers():
     c.redis = good  # redis came back
     await c.set("k2", b"v2", 60)
     assert c.backend == "redis" and await good.get("k2") == b"v2"
+
+
+@pytest.mark.parametrize("redis", [fakeredis.aioredis.FakeRedis, lambda: None], ids=["redis", "memory"])
+async def test_answers_live_an_hour_and_embeddings_a_week(redis, fake_embedder, tmp_path, monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr("time.time", clock)  # fakeredis expires keys by time.time
+    cache = FallbackCache(redis(), MemoryCache(maxsize=5, clock=clock), settings.answer_ttl_s)
+    fake_embedder.cache = cache
+    svc = DocPilot(FaissStore(tmp_path), fake_embedder, cache, MemoryRepo())
+    hour, week = 3600, 7 * 24 * 3600
+
+    async def ask(use_cache=True):
+        return (await svc.ask("What is CORS?", use_cache)).cache_hit, fake_embedder.texts_embedded
+
+    assert await ask() == (False, 1)
+    clock.t += hour - 1
+    assert await ask() == (True, 1)
+    clock.t += 2
+    assert await ask() == (False, 1)  # the answer is built again, from the stored embedding
+    clock.t += week - hour - 2
+    assert await ask(use_cache=False) == (False, 1)
+    clock.t += 2
+    assert await ask(use_cache=False) == (False, 2)
+
+    # the longer life doesn't make the fallback grow: it still holds at most `maxsize` entries
+    if cache.redis is None:
+        await fake_embedder.embed([f"text {i}" for i in range(50)])
+        assert len(cache.memory) == 5
 
 
 async def test_delete_prefix_clears_both_layers():

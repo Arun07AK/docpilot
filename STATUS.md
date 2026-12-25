@@ -10,7 +10,7 @@ Everything in the plan is built, tested and pushed except the steps that need th
 |---|---|---|
 | 0 | Repo, venv, Colima, scaffold, public push | done (github.com/Arun07AK/docpilot) |
 | 1 | Ingest, chunk, embed, FAISS/Chroma, eval set, retrieval eval | done |
-| 2 | FastAPI, Postgres, Redis + fallback, logging, tests | done (56 hermetic + 3 integration pass) |
+| 2 | FastAPI, Postgres, Redis + fallback, logging, tests | done (58 hermetic + 3 integration pass) |
 | 3 | LangGraph agent, /summarize, /extract | built and unit-tested with a scripted LLM; **live run needs the key** |
 | 4 | UI, benchmarks, profiling, README, INTERVIEW | done, except the LLM-dependent numbers |
 

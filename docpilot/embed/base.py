@@ -16,6 +16,8 @@ from collections.abc import Callable
 
 import numpy as np
 
+from docpilot.config import settings
+
 
 def normalise(v: np.ndarray) -> np.ndarray:
     v = np.asarray(v, dtype=np.float32)
@@ -31,7 +33,7 @@ class Embedder:
     def __init__(self, batch_size: int = 64, concurrency: int = 4, cache=None):
         self.batch_size = batch_size
         self.concurrency = concurrency
-        self.cache = cache  # async get_many(keys)->list|None, set_many(dict)
+        self.cache = cache  # async get_many(keys)->list|None, set_many(dict, ttl)
         self.sort_by_length = True  # see embed(); measured 23.4 s -> 18.9 s cold ingest
 
     async def _embed_batch(self, texts: list[str]) -> np.ndarray:  # pragma: no cover
@@ -73,7 +75,8 @@ class Embedder:
             if on_batch:
                 on_batch(done, len(todo))
             if self.cache is not None:
-                await self.cache.set_many({self.cache_key(texts[i]): v.tobytes() for i, v in zip(idx, vecs)})
+                await self.cache.set_many({self.cache_key(texts[i]): v.tobytes() for i, v in zip(idx, vecs)},
+                                          settings.embed_ttl_s)
 
         await asyncio.gather(*(run(b) for b in batches))
         if not texts:
@@ -85,8 +88,6 @@ class Embedder:
 
 
 def get_embedder(provider: str | None = None, cache=None) -> Embedder:
-    from docpilot.config import settings
-
     provider = provider or settings.embed_provider
     if provider == "openai":
         from docpilot.embed.openai_ import OpenAIEmbedder

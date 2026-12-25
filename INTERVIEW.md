@@ -113,7 +113,7 @@ ask:sha256( endpoint | normalise(question) | backend | chunk_tokens | embed_mode
 - Every setting that can change the answer is in the key. Switching FAISS to Chroma, or bumping the prompt version, can never serve an answer built under the old configuration.
 - `index_version` is a hash of the indexed chunk ids. Those are content hashes, so re-ingesting changed docs changes the key as well, and an answer that was being written during the ingest stays under the old key. No manual invalidation is needed: old entries are never read again and expire after an hour.
 
-**Embedding cache.** The key is `emb:sha256(model:text)`, so re-embedding an identical query is free.
+**Embedding cache.** The key is `emb:sha256(model:text)`, so re-embedding an identical query is free. Entries live for 7 days (answers: 1 hour), because the same text and model always give the same vector.
 
 **Fallback.** `FallbackCache` tries Redis first. On a connection error it logs once, serves from an in-memory **TTL + LRU** cache (an `OrderedDict`: `move_to_end` on read, `popitem(last=False)` to evict, both O(1)), and **doesn't retry Redis for 15 s**. Without the cooldown, every request would wait out a connect timeout while Redis is down. Tests cover it at two levels: a unit test with a Redis that raises on every call (fallback, cooldown, recovery), and an integration test pointing the cache at a dead port. A manual check stops the Redis container under the running stack and `/ask` keeps answering.
 
