@@ -138,7 +138,7 @@ Any failure leads to `refuse`. An LLM error also leads to `refuse`, never to an 
 
 **Why.** The query log answers operational questions directly in SQL: p50/p95 latency split by cache hit or miss, refusal rate, token spend. `percentile_cont(...) WITHIN GROUP (ORDER BY latency_ms) FILTER (WHERE cache_hit)` computes it in one pass.
 
-**Tables.** `documents` (one row per page) → `chunks` (FK with `ON DELETE CASCADE`, `UNIQUE (content_hash, chunk_tokens)` so re-ingest is an idempotent `ON CONFLICT DO NOTHING`) and `query_log` (latency, cache_hit, refused, rewrites, tokens, `top_k_ids TEXT[]`).
+**Tables.** `documents` (one row per page) → `chunks` (FK with `ON DELETE CASCADE`, one row per content-hash id, so re-ingest is an idempotent `ON CONFLICT (id)` upsert that leaves unchanged rows alone) and `query_log` (latency, cache_hit, refused, rewrites, tokens, `top_k_ids TEXT[]`).
 
 **Indexes, each for a real query.**
 - `query_log (created_at DESC)`: `/metrics` windows and "recent queries". An integration test runs `EXPLAIN` to check the planner uses it.

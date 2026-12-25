@@ -39,10 +39,13 @@ ON CONFLICT (path) DO UPDATE SET title = EXCLUDED.title, ingested_at = now()
 RETURNING id
 """
 
+# A section short enough for one chunk gives the same chunk (same id) at every chunk size.
+# The table holds one row per id, so that row belongs to the size ingested last.
 INSERT_CHUNKS_SQL = """
 INSERT INTO chunks (id, document_id, heading_path, chunk_index, chunk_tokens, token_count, content_hash)
 SELECT * FROM unnest($1::text[], $2::bigint[], $3::text[], $4::int[], $5::int[], $6::int[], $7::text[])
-ON CONFLICT (content_hash, chunk_tokens) DO NOTHING
+ON CONFLICT (id) DO UPDATE SET chunk_tokens = EXCLUDED.chunk_tokens
+WHERE chunks.chunk_tokens <> EXCLUDED.chunk_tokens
 """
 
 LOG_SQL = """
