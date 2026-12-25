@@ -84,7 +84,6 @@ def create_app(svc: DocPilot | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.svc = svc or await build_services()
-        app.state.ingest_lock = asyncio.Lock()
         yield
         await app.state.svc.repo.close()
 
@@ -203,8 +202,10 @@ def create_app(svc: DocPilot | None = None) -> FastAPI:
     @app.post("/ingest", status_code=202)
     async def ingest(body: IngestIn, request: Request, bg: BackgroundTasks):
         s = S(request)
-        if request.app.state.ingest_lock.locked():
-            raise HTTPException(409, "an ingest job is already running")
+        # the job is registered below without an await in between, so two requests can't both pass this check
+        running = next((j["id"] for j in s.jobs.values() if j["status"] in ("queued", "running")), None)
+        if running:
+            raise HTTPException(409, f"ingest job {running} is already running, see /ingest/{running}")
         job_id = uuid.uuid4().hex[:10]
         s.jobs[job_id] = {"id": job_id, "status": "queued", "stage": None, "progress": {}}
         bg.add_task(_run_ingest, request.app, job_id, body.workers)
@@ -261,19 +262,21 @@ async def _run_ingest(app: FastAPI, job_id: str, workers: int | None) -> None:
         job.update(status="running", stage=stage)
         job["progress"].update(info)
 
-    async with app.state.ingest_lock:
-        try:
-            cfg = s.ingest_cfg
-            stats = await ingest(s.store, s.embedder, cfg["chunk_tokens"], cfg["overlap"], workers=workers,
-                                 corpus_dir=cfg["corpus_dir"], on_progress=progress,
-                                 on_chunks=lambda chunks: s.repo.save_chunks(chunks, cfg["chunk_tokens"]))
-            job.update(status="done", stage="done", result={
-                "files": stats.files, "sections": stats.sections, "chunks": stats.chunks, "new": stats.new,
-                "skipped": stats.skipped, "removed": stats.removed,
-                "timings": {k: round(v, 2) for k, v in stats.timings.items()}})
-        except Exception as exc:
-            log.exception("ingest.failed")
-            job.update(status="failed", error=type(exc).__name__)
+    try:
+        cfg = s.ingest_cfg
+        stats = await ingest(s.store, s.embedder, cfg["chunk_tokens"], cfg["overlap"], workers=workers,
+                             corpus_dir=cfg["corpus_dir"], on_progress=progress,
+                             on_chunks=lambda chunks: s.repo.save_chunks(chunks, cfg["chunk_tokens"]))
+        job.update(status="done", stage="done", result={
+            "files": stats.files, "sections": stats.sections, "chunks": stats.chunks, "new": stats.new,
+            "skipped": stats.skipped, "removed": stats.removed,
+            "timings": {k: round(v, 2) for k, v in stats.timings.items()}})
+    except Exception as exc:
+        log.exception("ingest.failed")
+        job.update(status="failed", error=type(exc).__name__)
+    except asyncio.CancelledError:  # a cancelled job must not block the next one
+        job.update(status="failed", error="cancelled")
+        raise
 
 
 app = create_app()

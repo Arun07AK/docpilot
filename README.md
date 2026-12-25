@@ -20,7 +20,7 @@ Every number below comes from a script in this repo, and the result files are in
 | Process pool for parse + chunk (11 workers) | 0.62× at 1× corpus (spawn overhead), 1.8× at 4×, **3.4× at 16×** | `bench/pool_bench.py` |
 | Out-of-corpus questions refused | _pending: needs `OPENAI_API_KEY`_ | `eval/answer_eval.py` |
 | `/ask` latency, cache miss vs Redis hit | _pending: needs `OPENAI_API_KEY`_ | `eval/latency_bench.py` |
-| Tests | 53 hermetic (about 2 s, no network) + 3 integration (Postgres, Redis) | `pytest`, `pytest -m integration` |
+| Tests | 54 hermetic (about 2 s, no network) + 3 integration (Postgres, Redis) | `pytest`, `pytest -m integration` |
 
 The reasoning behind each choice (chunk size, FAISS vs Chroma, cache keys, LangGraph, multiprocessing vs asyncio) is in **[INTERVIEW.md](INTERVIEW.md)**.
 
@@ -63,7 +63,7 @@ flowchart LR
 | `POST` | `/summarize` | Summary + key points for a doc or one section (map-reduce for long pages) |
 | `POST` | `/extract` | Typed fields via OpenAI strict JSON schema: `endpoint`, `config_options`, `error` |
 | `GET` | `/extract/schemas` | The available extraction schemas |
-| `POST` | `/ingest` | Background ingest job (incremental); returns `job_id` |
+| `POST` | `/ingest` | Background ingest job (incremental); returns `job_id`, or 409 while another job is running |
 | `GET` | `/ingest/{id}` | Job progress and result counts |
 | `GET` | `/metrics` | From SQL: queries, p50/p95 split by cache hit/miss, refusal rate, tokens, recent queries |
 | `GET` | `/documents` | Indexed pages and their sections |
@@ -125,7 +125,7 @@ docpilot/
 web/        single-file UI (no framework, no build step)
 eval/       labelled questions · out-of-corpus set · retrieval / answer / latency evals
 bench/      store, pool and profiling benchmarks · results/*.json
-tests/      53 hermetic + 3 integration
+tests/      54 hermetic + 3 integration
 ```
 
 ## Notes

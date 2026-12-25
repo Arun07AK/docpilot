@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import fakeredis
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -14,15 +16,14 @@ from docpilot.cache.fallback import FallbackCache
 from docpilot.cache.memory import MemoryCache
 from docpilot.config import settings
 from docpilot.db.repo import MemoryRepo
-from docpilot.ingest.pipeline import ingest
+from docpilot.ingest import pipeline
+from docpilot.ingest.pipeline import IngestStats, ingest
 from docpilot.service import DocPilot
 from docpilot.store.faiss_store import FaissStore
 
 
 @pytest.fixture
 def client(mini_corpus, tmp_path, fake_embedder, monkeypatch):
-    import asyncio
-
     store = FaissStore(tmp_path / "idx")
     asyncio.run(ingest(store, fake_embedder, 64, 8, workers=1, corpus_dir=mini_corpus))
     cache = FallbackCache(fakeredis.aioredis.FakeRedis(), MemoryCache())
@@ -173,6 +174,32 @@ def test_ingest_runs_in_background_and_reports_incremental_result(client):
     assert job["status"] == "done", job  # TestClient runs background tasks before returning
     assert job["result"]["new"] == 0 and job["result"]["skipped"] > 0
     assert client.get("/ingest/missing").status_code == 404
+
+
+async def test_only_one_ingest_runs_at_a_time(mini_corpus, tmp_path, fake_embedder, monkeypatch):
+    finish = asyncio.Event()
+
+    async def slow_ingest(*a, **k):
+        await finish.wait()
+        return IngestStats()
+
+    monkeypatch.setattr(pipeline, "ingest", slow_ingest)
+    app = create_app(DocPilot(FaissStore(tmp_path / "idx"), fake_embedder, MemoryCache(), MemoryRepo()))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        posts = {asyncio.create_task(c.post("/ingest", json={})) for _ in range(3)}
+        refused = set()
+        while len(refused) < 2:  # the accepted one can't answer here: its job is held open above
+            done, posts = await asyncio.wait(posts, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+            assert done, "a second ingest was accepted while one was running"
+            refused |= done
+        assert [r.result().status_code for r in refused] == [409, 409]
+        (running,) = app.state.svc.jobs
+        assert all(running in r.result().json()["detail"] for r in refused)
+
+        finish.set()
+        assert (await posts.pop()).json()["job_id"] == running
+        assert (await c.post("/ingest", json={})).status_code == 202  # finished: the next one may start
 
 
 def test_changed_docs_or_top_k_are_answered_fresh(client, mini_corpus, monkeypatch):
