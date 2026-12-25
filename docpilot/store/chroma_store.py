@@ -29,6 +29,7 @@ class ChromaStore(VectorStore):
         self.col = self.client.get_or_create_collection(collection, metadata={"hnsw:space": "cosine"})
 
     def add(self, chunks, vectors: np.ndarray) -> None:
+        self._version = None
         for i in range(0, len(chunks), _ADD_BATCH):
             part = chunks[i:i + _ADD_BATCH]
             self.col.upsert(
@@ -50,6 +51,7 @@ class ChromaStore(VectorStore):
         return set(self.col.get(include=[])["ids"])
 
     def delete(self, ids: list[str]) -> None:
+        self._version = None
         for i in range(0, len(ids), _ADD_BATCH):
             self.col.delete(ids=ids[i:i + _ADD_BATCH])
 

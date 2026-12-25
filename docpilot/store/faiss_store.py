@@ -54,6 +54,7 @@ class FaissStore(VectorStore):
     def add(self, chunks, vectors: np.ndarray) -> None:
         if not chunks:
             return
+        self._version = None
         self._ensure(vectors.shape[1])
         ids = np.array([_int_id(c.id) for c in chunks], dtype=np.int64)
         self.index.add_with_ids(np.ascontiguousarray(vectors, dtype=np.float32), ids)
@@ -80,6 +81,7 @@ class FaissStore(VectorStore):
     def delete(self, ids: list[str]) -> None:
         if self.index is None or not ids:
             return
+        self._version = None
         self.index.remove_ids(np.array([_int_id(h) for h in ids], dtype=np.int64))
         for h in ids:
             self.meta.pop(h, None)

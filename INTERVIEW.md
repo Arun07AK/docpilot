@@ -96,10 +96,11 @@ At the real size the pool is *slower*: spawning 11 interpreters costs more than 
 
 **Answer key** (`docpilot/cache/keys.py`):
 ```
-ask:sha256( endpoint | normalise(question) | backend | chunk_tokens | embed_model | chat_model | prompt_version )
+ask:sha256( endpoint | normalise(question) | backend | chunk_tokens | embed_model | chat_model | prompt_version | top_k | index_version )
 ```
 - `normalise` lowercases text, collapses whitespace and strips trailing `?!.`, so "What is CORS?" and "what is cors" share one entry.
-- Every setting that can change the answer is in the key. Switching FAISS to Chroma, or bumping the prompt version, can never serve an answer built under the old configuration. No manual invalidation is needed.
+- Every setting that can change the answer is in the key. Switching FAISS to Chroma, or bumping the prompt version, can never serve an answer built under the old configuration.
+- `index_version` is a hash of the indexed chunk ids. Those are content hashes, so re-ingesting changed docs changes the key as well, and an answer that was being written during the ingest stays under the old key. No manual invalidation is needed: old entries are never read again and expire after an hour.
 
 **Embedding cache.** The key is `emb:sha256(model:text)`, so re-embedding an identical query is free.
 

@@ -12,6 +12,7 @@ from docpilot.agent import llm
 from docpilot.api.main import create_app
 from docpilot.cache.fallback import FallbackCache
 from docpilot.cache.memory import MemoryCache
+from docpilot.config import settings
 from docpilot.db.repo import MemoryRepo
 from docpilot.ingest.pipeline import ingest
 from docpilot.service import DocPilot
@@ -172,6 +173,40 @@ def test_ingest_runs_in_background_and_reports_incremental_result(client):
     assert job["status"] == "done", job  # TestClient runs background tasks before returning
     assert job["result"]["new"] == 0 and job["result"]["skipped"] > 0
     assert client.get("/ingest/missing").status_code == 404
+
+
+def test_changed_docs_or_top_k_are_answered_fresh(client, mini_corpus, monkeypatch):
+    def ask():
+        r = client.post("/ask", json={"question": "use CORSMiddleware with allow_origins"})
+        return r.headers["x-cache"], r.json()
+
+    assert [ask()[0], ask()[0]] == ["MISS", "HIT"]
+    client.post("/ingest", json={"workers": 1})  # nothing changed: the cached answer is still right
+    assert ask()[0] == "HIT"
+
+    page = mini_corpus / "fastapi/docs/en/docs/tutorial/cors.md"
+    page.write_text("# CORS\n\n## Use CORSMiddleware\n\nReworded: use CORSMiddleware with allow_origins.\n")
+    client.post("/ingest", json={"workers": 1})
+    state, body = ask()
+    assert state == "MISS" and "Reworded" in body["answer"]
+    assert {c["id"] for c in body["citations"]} <= client.svc.store.ids()
+
+    monkeypatch.setattr(settings, "top_k", 1)
+    assert ask()[0] == "MISS"
+
+
+async def test_answer_started_before_an_ingest_is_not_cached_for_the_new_index(client):
+    store, q = client.svc.store, "use CORSMiddleware with allow_origins"
+
+    async def ingest_midway(step):
+        if step["step"] == "retrieve":
+            store.delete([h.id for h in store.by_doc("fastapi/tutorial/cors.md")])
+
+    client.svc.cache = MemoryCache()
+    old = await client.svc.ask(q, on_step=ingest_midway)
+    new = await client.svc.ask(q)
+    assert old.body["citations"][0]["doc_path"] == "fastapi/tutorial/cors.md"
+    assert not new.cache_hit and all(c["id"] in store.ids() for c in new.body["citations"])
 
 
 def test_metrics_and_cache_flush(client):

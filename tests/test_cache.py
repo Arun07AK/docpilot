@@ -87,10 +87,11 @@ def test_question_normalisation():
 
 
 def test_answer_key_changes_with_every_answer_affecting_setting():
-    base = dict(backend="faiss", chunk_tokens=256, embed_model="m", chat_model="c", prompt_version="v1")
+    base = dict(backend="faiss", chunk_tokens=256, embed_model="m", chat_model="c", prompt_version="v1",
+                top_k=5, index_version="i1")
     k = answer_key("What is CORS?", **base)
     assert k == answer_key("what is cors", **base)
     for field, val in [("backend", "chroma"), ("chunk_tokens", 512), ("embed_model", "m2"),
-                       ("chat_model", "c2"), ("prompt_version", "v2")]:
+                       ("chat_model", "c2"), ("prompt_version", "v2"), ("top_k", 3), ("index_version", "i2")]:
         assert answer_key("What is CORS?", **{**base, field: val}) != k
     assert answer_key("What is CORS?", endpoint="summarize", **base).startswith("summarize:")

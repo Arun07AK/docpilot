@@ -56,19 +56,23 @@ class DocPilot:
     def _key(self, endpoint: str, text: str) -> str:
         return answer_key(text, endpoint=endpoint, backend=self.store.name, chunk_tokens=settings.chunk_tokens,
                           embed_model=self.embedder.name, chat_model=settings.chat_model if llm.available() else "none",
-                          prompt_version=settings.prompt_version)
+                          prompt_version=settings.prompt_version, top_k=settings.top_k,
+                          index_version=self.store.version())
 
-    async def _cached(self, endpoint: str, text: str):
-        raw = await self.cache.get(self._key(endpoint, text))
+    # Callers take the key once, before any work: an ingest that finishes meanwhile changes the key, and an
+    # answer built from the old index must not be stored under the new one.
+    async def _cached(self, key: str):
+        raw = await self.cache.get(key)
         return json.loads(raw) if raw else None
 
-    async def _store(self, endpoint: str, text: str, body: dict) -> None:
-        await self.cache.set(self._key(endpoint, text), json.dumps(body).encode(), settings.answer_ttl_s)
+    async def _store(self, key: str, body: dict) -> None:
+        await self.cache.set(key, json.dumps(body).encode(), settings.answer_ttl_s)
 
     # ------------------------------------------------------------------- ask
     async def ask(self, question: str, use_cache: bool = True, on_step=None) -> Result:
         t0 = time.perf_counter()
-        if use_cache and (body := await self._cached("ask", question)):
+        key = self._key("ask", question)
+        if use_cache and (body := await self._cached(key)):
             body["cached"] = True
             return Result(body, True, (time.perf_counter() - t0) * 1000, refused=body["refused"],
                           top_k_ids=[c["id"] for c in body["citations"]])
@@ -88,7 +92,7 @@ class DocPilot:
         # a refusal caused by an LLM error is not an answer: caching it would outlive the outage by an hour
         failed = body["refused"] and any(s.get("error") for s in body["trace"])
         if use_cache and not failed:
-            await self._store("ask", question, body)
+            await self._store(key, body)
         return Result(body, False, (time.perf_counter() - t0) * 1000, body["usage"]["prompt_tokens"],
                       body["usage"]["completion_tokens"], body["refused"], body["rewrites"],
                       [h["id"] for h in state.get("hits", [])])
@@ -114,8 +118,8 @@ class DocPilot:
     # ------------------------------------------------------------- summarize
     async def summarize(self, doc_path: str, heading: str | None = None, use_cache: bool = True) -> Result:
         t0 = time.perf_counter()
-        ck = f"{doc_path}#{heading or ''}"
-        if use_cache and (body := await self._cached("summarize", ck)):
+        key = self._key("summarize", f"{doc_path}#{heading or ''}")
+        if use_cache and (body := await self._cached(key)):
             return Result({**body, "cached": True}, True, (time.perf_counter() - t0) * 1000)
         text, hits = await self._section_text(doc_path, heading)
         if not llm.available():
@@ -149,7 +153,7 @@ class DocPilot:
                 **final, "chunks": len(hits), "map_steps": len(groups), "cached": False,
                 "usage": {"prompt_tokens": usage.prompt_tokens, "completion_tokens": usage.completion_tokens}}
         if use_cache:
-            await self._store("summarize", ck, body)
+            await self._store(key, body)
         return Result(body, False, (time.perf_counter() - t0) * 1000, usage.prompt_tokens, usage.completion_tokens)
 
     # --------------------------------------------------------------- extract
@@ -158,8 +162,8 @@ class DocPilot:
         t0 = time.perf_counter()
         if schema_name not in EXTRACT_SCHEMAS:
             raise KeyError(f"unknown schema {schema_name!r}; choose from {sorted(EXTRACT_SCHEMAS)}")
-        ck = f"{schema_name}|{doc_path}|{heading}|{query}"
-        if use_cache and (body := await self._cached("extract", ck)):
+        key = self._key("extract", f"{schema_name}|{doc_path}|{heading}|{query}")
+        if use_cache and (body := await self._cached(key)):
             return Result({**body, "cached": True}, True, (time.perf_counter() - t0) * 1000)
         if doc_path:
             text, hits = await self._section_text(doc_path, heading)
@@ -178,5 +182,5 @@ class DocPilot:
         body = {"schema": schema_name, "data": out, "sources": sources, "cached": False,
                 "usage": {"prompt_tokens": u.prompt_tokens, "completion_tokens": u.completion_tokens}}
         if use_cache:
-            await self._store("extract", ck, body)
+            await self._store(key, body)
         return Result(body, False, (time.perf_counter() - t0) * 1000, u.prompt_tokens, u.completion_tokens)

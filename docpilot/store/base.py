@@ -6,6 +6,7 @@ Both stores receive pre-normalised vectors and return a similarity score in
 
 from __future__ import annotations
 
+import hashlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,13 @@ def in_section(heading_path: str, section: str | None) -> bool:
 
 class VectorStore(ABC):
     name: str
+    _version: str | None = None
+
+    def version(self) -> str:
+        """Fingerprint of the indexed text (ids are content hashes). Backends reset it in add and delete."""
+        if self._version is None:
+            self._version = hashlib.sha256("".join(sorted(self.ids())).encode()).hexdigest()[:16]
+        return self._version
 
     @abstractmethod
     def add(self, chunks: list, vectors: np.ndarray) -> None: ...

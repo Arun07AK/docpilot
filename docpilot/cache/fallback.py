@@ -6,7 +6,7 @@ dead Redis costs one failed call per cooldown instead of a timeout on every
 request. After the cooldown the next call probes Redis again and recovers on its own.
 
 Cache keys (built in docpilot.cache.keys):
-  answer:<sha256(normalised question | backend | chunk cfg | embed model | chat model | prompt ver)>
+  ask:, summarize:, extract: + <sha256(normalised question | every answer-affecting setting | index version)>
   emb:<sha256(embed model : text)>
 """
 
