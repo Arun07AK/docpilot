@@ -22,7 +22,7 @@ if sys.platform == "darwin":
 import faiss
 import numpy as np
 
-from docpilot.store.base import Hit, VectorStore
+from docpilot.store.base import Hit, VectorStore, in_section
 
 # Two OpenMP runtimes (torch's and faiss's) in one process crash when both spin up
 # thread pools. Queries here are single-vector exact scans over a few thousand rows
@@ -106,8 +106,8 @@ class FaissStore(VectorStore):
                 out.append(Hit(h, 1.0, m, m.pop("text")))
         return out
 
-    def by_doc(self, doc_path: str, heading_prefix: str | None = None) -> list[Hit]:
+    def by_doc(self, doc_path: str, section: str | None = None) -> list[Hit]:
         rows = [(h, m) for h, m in self.meta.items() if m["doc_path"] == doc_path
-                and (heading_prefix is None or m["heading_path"].startswith(heading_prefix))]
+                and in_section(m["heading_path"], section)]
         rows.sort(key=lambda r: (r[1]["heading_path"], r[1]["chunk_index"]))
         return [Hit(h, 1.0, {k: v for k, v in m.items() if k != "text"}, m["text"]) for h, m in rows]

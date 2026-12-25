@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from docpilot.store.base import Hit, VectorStore
+from docpilot.store.base import Hit, VectorStore, in_section
 
 _ADD_BATCH = 4000  # below Chroma's max batch size
 
@@ -68,9 +68,9 @@ class ChromaStore(VectorStore):
         r = self.col.get(ids=ids, include=["metadatas", "documents"])
         return [Hit(i, 1.0, m, d) for i, m, d in zip(r["ids"], r["metadatas"], r["documents"])]
 
-    def by_doc(self, doc_path: str, heading_prefix: str | None = None) -> list[Hit]:
+    def by_doc(self, doc_path: str, section: str | None = None) -> list[Hit]:
         r = self.col.get(where={"doc_path": doc_path}, include=["metadatas", "documents"])
         rows = [Hit(i, 1.0, m, d) for i, m, d in zip(r["ids"], r["metadatas"], r["documents"])
-                if heading_prefix is None or m["heading_path"].startswith(heading_prefix)]
+                if in_section(m["heading_path"], section)]
         rows.sort(key=lambda h: (h.meta["heading_path"], h.meta["chunk_index"]))
         return rows

@@ -21,6 +21,11 @@ class Hit:
     text: str
 
 
+def in_section(heading_path: str, section: str | None) -> bool:
+    """True for the section itself and its subsections ("A > B" holds "A > B > C", not "A > Bc")."""
+    return not section or heading_path == section or heading_path.startswith(section + " > ")
+
+
 class VectorStore(ABC):
     name: str
 
@@ -48,7 +53,7 @@ class VectorStore(ABC):
     def get(self, ids: list[str]) -> list[Hit]:
         raise NotImplementedError
 
-    def by_doc(self, doc_path: str, heading_prefix: str | None = None) -> list[Hit]:
+    def by_doc(self, doc_path: str, section: str | None = None) -> list[Hit]:
         raise NotImplementedError
 
 
