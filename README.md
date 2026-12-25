@@ -13,11 +13,11 @@ Every number below comes from a script in this repo, and the result files are in
 | What | Result | Script |
 |---|---|---|
 | Retrieval, 50 labelled questions, 256-token chunks | **recall@5 0.74 · MRR 0.596** | `eval/retrieval_eval.py` |
-| Retrieval, 512-token chunks | recall@5 0.76 · MRR 0.620 (a 1-question difference) | `eval/retrieval_eval.py` |
+| Retrieval, 512-token chunks | recall@5 0.76 · MRR 0.620 (a 1-question difference; the model reads only the first 256 word pieces of a chunk, see [INTERVIEW §2](INTERVIEW.md)) | `eval/retrieval_eval.py`, `bench/padding.py` |
 | FAISS vs Chroma, same 2,632 vectors | query p50 **0.064 ms vs 0.864 ms** (13.5×), build 0.02 s vs 1.54 s, disk 6.8 MB vs 31.8 MB, identical recall | `bench/store_bench.py` |
-| Profiling fix: length-sorted embedding batches | cold ingest **23.4 s → 18.9 s** (median of 3); padding 1.45× → 1.02× | `bench/profile_ingest.py` |
+| Profiling fix: length-sorted embedding batches | cold ingest **23.4 s → 18.9 s** (median of 3); tokens per batch, padding included, 1.45× → 1.21× the real ones | `bench/profile_ingest.py`, `bench/padding.py` |
 | Incremental re-ingest (content hashes) | **0.4 s** vs 27.7 s cold; 2,632/2,632 chunks skipped | `python -m docpilot.cli ingest` |
-| Process pool for parse + chunk (11 workers) | 0.62× at 1× corpus (spawn overhead), 1.8× at 4×, **3.4× at 16×** | `bench/pool_bench.py` |
+| Process pool for parse + chunk (11 workers) | 0.62× at 203 pages (spawn overhead), 1.8× at 812, **3.4× at 3,248** | `bench/pool_bench.py` |
 | Out-of-corpus questions refused | _pending: needs `OPENAI_API_KEY`_ | `eval/answer_eval.py` |
 | `/ask` latency, cache miss vs Redis hit | _pending: needs `OPENAI_API_KEY`_ | `eval/latency_bench.py` |
 | Tests | 54 hermetic (about 2 s, no network) + 3 integration (Postgres, Redis) | `pytest`, `pytest -m integration` |
@@ -102,6 +102,7 @@ python -m eval.answer_eval                 # refusal rate, citation accuracy (se
 python -m eval.latency_bench               # /ask p50/p95, cache miss vs hit
 python -m bench.store_bench && python -m bench.pool_bench
 python -m bench.profile_ingest --label before   # cProfile + median of 3
+python -m bench.padding                    # share of padding, chunks cut at the model's input limit
 ```
 
 **Tests:**
@@ -124,7 +125,7 @@ docpilot/
   service.py   ask / summarize / extract
 web/        single-file UI (no framework, no build step)
 eval/       labelled questions · out-of-corpus set · retrieval / answer / latency evals
-bench/      store, pool and profiling benchmarks · results/*.json
+bench/      store, pool, padding and profiling benchmarks · results/*.json
 tests/      54 hermetic + 3 integration
 ```
 

@@ -56,7 +56,7 @@ class Embedder:
 
         if self.sort_by_length:
             # Transformers pad every batch to its longest text. In document order a 64-text batch mixes
-            # 20- and 256-token chunks: 1.45x the real tokens were padding. Length-sorted batches: 1.02x.
+            # 20- and 256-token chunks and carries 1.45x the real tokens. Length-sorted: 1.21x (bench/padding.py).
             # Results are written back by original index, so callers see the same order.
             todo.sort(key=lambda i: len(texts[i]))
         batches = [todo[i:i + self.batch_size] for i in range(0, len(todo), self.batch_size)]

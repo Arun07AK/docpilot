@@ -24,10 +24,10 @@ Everything in the plan is built, tested and pushed except the steps that need th
 6. Send the numbers to the "Resume tailoring for job application" session (it owns the CV .tex; don't edit the CV from here)
 
 ## Measured numbers (bench/results/*.json)
-- Retrieval (50 q, k=5): 256 tok → recall 0.74 / MRR 0.596; 512 tok → 0.76 / 0.620; FAISS = Chroma.
+- Retrieval (50 q, k=5): 256 tok → recall 0.74 / MRR 0.596; 512 tok → 0.76 / 0.620; FAISS = Chroma. MiniLM cuts 31% of the 256-token chunks and 41% of the 512-token ones at 256 word pieces, so this doesn't test full 512-token chunks.
 - Stores: FAISS p50 0.064 ms vs Chroma 0.864 ms; build 0.02 s vs 1.54 s; disk 6.8 vs 31.8 MB.
-- Profiling: cold ingest 23.43 s → 18.89 s (length-sorted batches; padding 1.45x → 1.02x).
-- Pool: 0.62x at 1x corpus, 1.8x at 4x, 3.4x at 16x (11 workers).
+- Profiling: cold ingest 23.43 s → 18.89 s (length-sorted batches; tokens per batch, padding included, 1.45x → 1.21x the real ones, `bench/padding.py`).
+- Pool: 0.62x at 203 pages, 1.8x at 812, 3.4x at 3,248 (11 workers). The real corpus is 179 pages.
 - Incremental re-ingest: 0.4 s vs 27.7 s cold.
 - Redis-down live check: /ask 200, hits served from memory, auto-recovery after the 15 s cooldown.
 

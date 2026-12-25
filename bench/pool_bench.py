@@ -1,8 +1,10 @@
 """When does the multiprocessing pool pay off for parse + chunk?
 
 The real corpus (179 pages) parses in ~0.3 s, less than the cost of spawning
-workers, so the pool is slower at 1x. This replicates the corpus 1x, 4x and 16x
-(with renamed files so the chunks stay distinct) and times serial vs pool.
+workers, so the pool is slower at 1x. This copies the corpus 1x, 4x and 16x and
+times serial vs pool. 1x is 203 files, not 179: the copies move the 24 API
+reference pages out of the folder that a real ingest skips. chunk_corpus drops
+repeated chunks at the end, so the chunk count grows more slowly than the files.
   python -m bench.pool_bench
 """
 
@@ -30,7 +32,7 @@ def replicate(k: int) -> Path:
             dst_docs = root / name / ("docs/en/docs" if name == "fastapi" else "docs") / f"copy{i}"
             shutil.copytree(src / ("docs/en/docs" if name == "fastapi" else "docs"), dst_docs,
                             ignore=shutil.ignore_patterns("*.png", "*.jpg", "*.svg", "*.gif", "*.ico"))
-            for p in dst_docs.rglob("*.md"):  # make every copy's text unique so nothing dedups
+            for p in dst_docs.rglob("*.md"):  # only the last chunk of a page differs between copies
                 p.write_text(p.read_text(errors="ignore").replace("\n\n", f"\n\n<!-- c{i} -->\n", 1) + f"\n\ncopy {i}\n")
         if name == "fastapi" and (src / "docs_src").exists():
             os.symlink(src / "docs_src", root / name / "docs_src")
