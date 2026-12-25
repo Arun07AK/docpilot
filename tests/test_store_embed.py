@@ -53,6 +53,18 @@ def test_by_doc_orders_sections_and_filters_by_heading(store):
     assert [h.meta["heading_path"] for h in got] == ["X > a", "X > a", "X > b"]
     assert len(store.by_doc("x.md", "X > b")) == 1
     assert len(store.all_meta()) == 4
+    # a section brings its subsections, not a sibling whose name starts the same way
+    store.add([_chunk(4, "x.md", "X > b > c"), _chunk(5, "x.md", "X > b extra")], _vecs(6)[4:])
+    assert [h.meta["heading_path"] for h in store.by_doc("x.md", "X > b")] == ["X > b", "X > b > c"]
+
+
+def test_version_follows_the_indexed_text(store):
+    store.add([_chunk(0)], _vecs(2)[:1])
+    one = store.version()
+    store.add([_chunk(1)], _vecs(2)[1:])
+    two = store.version()
+    store.delete([_chunk(1).id])
+    assert store.version() == one != two
 
 
 def test_faiss_persists_and_reloads(tmp_path):

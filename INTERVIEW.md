@@ -31,6 +31,15 @@ Each section follows the same order: **why it exists → a worked example from t
 
 **Trade-off.** 512 scored slightly higher, but that is **one question out of 50**, which is noise rather than proof. Smaller chunks give tighter citations and less irrelevant text in the prompt (fewer tokens per answer). Larger chunks keep more context together. I kept 256 as the default for citation precision and prompt cost, and reported both.
 
+**What the comparison doesn't show.** MiniLM reads at most 256 of its own word pieces and drops the rest. Chunk sizes are counted with tiktoken, which makes fewer tokens of the same text, so many chunks are over that limit (`bench/results/padding.json`):
+
+| chunk size | chunks cut | tokens never read |
+|---|---|---|
+| 256 | 827 of 2,632 (31%) | 8% |
+| 512 | 762 of 1,837 (41%) | 30% |
+
+So the 512 row tests bigger chunks of which the vector sees at most the first 256 word pieces. The grader and the answer still get the whole chunk. A fair test of 512 needs an embedding model with a longer input limit.
+
 **How the eval is fair across chunk sizes.** Gold labels are at **section level** (doc + heading path), not chunk ids, so both chunkings are scored against the same targets. A hit is any top-5 chunk from the gold section.
 
 ---
@@ -64,9 +73,11 @@ Each section follows the same order: **why it exists → a worked example from t
 
 | corpus | files | serial | pool | speedup |
 |---|---|---|---|---|
-| 1× (real) | 203 | 0.26 s | 0.42 s | **0.62×** (slower) |
+| 1× | 203 | 0.26 s | 0.42 s | **0.62×** (slower) |
 | 4× | 812 | 1.11 s | 0.62 s | 1.8× |
 | 16× | 3,248 | 3.89 s | 1.13 s | **3.4×** |
+
+"1×" is every page of both doc sites. The real ingest skips 24 API reference pages and reads 179. The bigger rows are copies of the same pages: parsing and chunking them is real work, but repeated chunks are dropped at the end, so the chunk count grows more slowly than the file count.
 
 At the real size the pool is *slower*: spawning 11 interpreters costs more than the 0.26 s of work. It starts to pay off at a few hundred files. I kept the pool and documented the crossover rather than hiding it. The CLI accepts `--workers 1` for small corpora.
 
@@ -80,13 +91,13 @@ At the real size the pool is *slower*: spawning 11 interpreters costs more than 
 
 **Method.** cProfile over a cold ingest (`bench/profile_ingest.py`), then a median of 3 timed runs.
 
-**Finding.** 98.7% of the time was the embedding forward pass, mostly `torch._C._nn.linear`, which is matrix multiplies. Their cost scales with **batch × padded length**. A transformer pads every text in a batch to the longest one. My embedder sliced batches of 64 in *document order*, so a batch mixed 20-token and 256-token chunks. Measured: batches carried **1.45×** the real token count, which means 45% of the work was multiplying padding.
+**Finding.** 98.7% of the time was the embedding forward pass, mostly `torch._C._nn.linear`, which is matrix multiplies. Their cost scales with **batch × padded length**. A transformer pads every text in a batch to the longest one. My embedder sliced batches of 64 in *document order*, so a batch mixed 20-token and 256-token chunks. Measured: batches carried **1.45×** the real token count, which means 31% of the work (0.45 of 1.45) was multiplying padding (`bench/padding.py`).
 
-**Fix.** Sort pending texts by length before batching, then write results back by original index (`docpilot/embed/base.py`). Padding drops to **1.02×**. A test checks that sorted and unsorted runs return identical vectors in the same order.
+**Fix.** Sort pending texts by length before batching, then write results back by original index (`docpilot/embed/base.py`). That drops to **1.21×**, about 17% less work. It doesn't reach 1.0× because the sort uses the length in characters, and texts of the same length can differ in tokens. A test checks that sorted and unsorted runs return identical vectors in the same order.
 
 **Result.** Cold ingest went from **23.43 s to 18.89 s** (median of 3), about 19% faster. Embedding alone went from 23.12 s to 18.57 s.
 
-**Interview follow-up.** "Why not just raise the batch size?" A bigger batch makes padding worse (longer max per batch) and uses more memory. Sorting fixes the waste itself.
+**Interview follow-up.** "Why not just raise the batch size?" A bigger batch makes padding worse (longer max per batch) and uses more memory. Sorting cuts the waste itself.
 
 ---
 
@@ -96,12 +107,13 @@ At the real size the pool is *slower*: spawning 11 interpreters costs more than 
 
 **Answer key** (`docpilot/cache/keys.py`):
 ```
-ask:sha256( endpoint | normalise(question) | backend | chunk_tokens | embed_model | chat_model | prompt_version )
+ask:sha256( endpoint | normalise(question) | backend | chunk_tokens | embed_model | chat_model | prompt_version | top_k | index_version )
 ```
 - `normalise` lowercases text, collapses whitespace and strips trailing `?!.`, so "What is CORS?" and "what is cors" share one entry.
-- Every setting that can change the answer is in the key. Switching FAISS to Chroma, or bumping the prompt version, can never serve an answer built under the old configuration. No manual invalidation is needed.
+- Every setting that can change the answer is in the key. Switching FAISS to Chroma, or bumping the prompt version, can never serve an answer built under the old configuration.
+- `index_version` is a hash of the indexed chunk ids. Those are content hashes, so re-ingesting changed docs changes the key as well, and an answer that was being written during the ingest stays under the old key. No manual invalidation is needed: old entries are never read again and expire after an hour.
 
-**Embedding cache.** The key is `emb:sha256(model:text)`, so re-embedding an identical query is free.
+**Embedding cache.** The key is `emb:sha256(model:text)`, so re-embedding an identical query is free. Entries live for 7 days (answers: 1 hour), because the same text and model always give the same vector.
 
 **Fallback.** `FallbackCache` tries Redis first. On a connection error it logs once, serves from an in-memory **TTL + LRU** cache (an `OrderedDict`: `move_to_end` on read, `popitem(last=False)` to evict, both O(1)), and **doesn't retry Redis for 15 s**. Without the cooldown, every request would wait out a connect timeout while Redis is down. Tests cover it at two levels: a unit test with a Redis that raises on every call (fallback, cooldown, recovery), and an integration test pointing the cache at a dead port. A manual check stops the Redis container under the running stack and `/ask` keeps answering.
 
@@ -138,13 +150,13 @@ Any failure leads to `refuse`. An LLM error also leads to `refuse`, never to an 
 
 **Why.** The query log answers operational questions directly in SQL: p50/p95 latency split by cache hit or miss, refusal rate, token spend. `percentile_cont(...) WITHIN GROUP (ORDER BY latency_ms) FILTER (WHERE cache_hit)` computes it in one pass.
 
-**Tables.** `documents` (one row per page) → `chunks` (FK with `ON DELETE CASCADE`, `UNIQUE (content_hash, chunk_tokens)` so re-ingest is an idempotent `ON CONFLICT DO NOTHING`) and `query_log` (latency, cache_hit, refused, rewrites, tokens, `top_k_ids TEXT[]`).
+**Tables.** `documents` (one row per page) → `chunks` (FK with `ON DELETE CASCADE`, one row per content-hash id, so re-ingest is an idempotent `ON CONFLICT (id)` upsert that leaves unchanged rows alone) and `query_log` (latency, cache_hit, refused, rewrites, tokens, `top_k_ids TEXT[]`).
 
-**Indexes, each for a real query.**
+**Indexes.**
 - `query_log (created_at DESC)`: `/metrics` windows and "recent queries". An integration test runs `EXPLAIN` to check the planner uses it.
 - `query_log (endpoint, cache_hit, created_at DESC)`: latency split by cache outcome.
 - Partial index `WHERE refused`: refusals are rare, so the index stays tiny.
-- `chunks (document_id, heading_path, chunk_index)`: "all chunks of a doc in order" for `/summarize`.
+- `chunks (document_id, heading_path, chunk_index)`: finds the chunks of a page. No endpoint needs it yet: `/summarize` and `/extract` read their text from the vector store, and Postgres holds no chunk text.
 
 **Bulk insert.** Chunks go in with one `INSERT … SELECT * FROM unnest($1::text[], …)`, which is one round trip instead of 2,632.
 

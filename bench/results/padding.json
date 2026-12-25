@@ -1,0 +1,24 @@
+[
+  {
+    "chunk_tokens": 256,
+    "chunks": 2632,
+    "batch_size": 64,
+    "model_limit": 256,
+    "padding_document_order": 1.45,
+    "padding_sorted_by_length": 1.21,
+    "chunks_cut": 827,
+    "tokens": 504949,
+    "tokens_cut": 40615
+  },
+  {
+    "chunk_tokens": 512,
+    "chunks": 1837,
+    "batch_size": 64,
+    "model_limit": 256,
+    "padding_document_order": 1.42,
+    "padding_sorted_by_length": 1.15,
+    "chunks_cut": 762,
+    "tokens": 476099,
+    "tokens_cut": 143810
+  }
+]

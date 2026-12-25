@@ -8,6 +8,10 @@ import pytest
 from docpilot.cache.fallback import FallbackCache
 from docpilot.cache.keys import answer_key, normalise_question
 from docpilot.cache.memory import MemoryCache
+from docpilot.config import settings
+from docpilot.db.repo import MemoryRepo
+from docpilot.service import DocPilot
+from docpilot.store.faiss_store import FaissStore
 
 
 class Clock:
@@ -72,6 +76,34 @@ async def test_fallback_switches_to_memory_and_backs_off_then_recovers():
     assert c.backend == "redis" and await good.get("k2") == b"v2"
 
 
+@pytest.mark.parametrize("redis", [fakeredis.aioredis.FakeRedis, lambda: None], ids=["redis", "memory"])
+async def test_answers_live_an_hour_and_embeddings_a_week(redis, fake_embedder, tmp_path, monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr("time.time", clock)  # fakeredis expires keys by time.time
+    cache = FallbackCache(redis(), MemoryCache(maxsize=5, clock=clock), settings.answer_ttl_s)
+    fake_embedder.cache = cache
+    svc = DocPilot(FaissStore(tmp_path), fake_embedder, cache, MemoryRepo())
+    hour, week = 3600, 7 * 24 * 3600
+
+    async def ask(use_cache=True):
+        return (await svc.ask("What is CORS?", use_cache)).cache_hit, fake_embedder.texts_embedded
+
+    assert await ask() == (False, 1)
+    clock.t += hour - 1
+    assert await ask() == (True, 1)
+    clock.t += 2
+    assert await ask() == (False, 1)  # the answer is built again, from the stored embedding
+    clock.t += week - hour - 2
+    assert await ask(use_cache=False) == (False, 1)
+    clock.t += 2
+    assert await ask(use_cache=False) == (False, 2)
+
+    # the longer life doesn't make the fallback grow: it still holds at most `maxsize` entries
+    if cache.redis is None:
+        await fake_embedder.embed([f"text {i}" for i in range(50)])
+        assert len(cache.memory) == 5
+
+
 async def test_delete_prefix_clears_both_layers():
     r = fakeredis.aioredis.FakeRedis()
     c = FallbackCache(r, MemoryCache())
@@ -87,10 +119,11 @@ def test_question_normalisation():
 
 
 def test_answer_key_changes_with_every_answer_affecting_setting():
-    base = dict(backend="faiss", chunk_tokens=256, embed_model="m", chat_model="c", prompt_version="v1")
+    base = dict(backend="faiss", chunk_tokens=256, embed_model="m", chat_model="c", prompt_version="v1",
+                top_k=5, index_version="i1")
     k = answer_key("What is CORS?", **base)
     assert k == answer_key("what is cors", **base)
     for field, val in [("backend", "chroma"), ("chunk_tokens", 512), ("embed_model", "m2"),
-                       ("chat_model", "c2"), ("prompt_version", "v2")]:
+                       ("chat_model", "c2"), ("prompt_version", "v2"), ("top_k", 3), ("index_version", "i2")]:
         assert answer_key("What is CORS?", **{**base, field: val}) != k
     assert answer_key("What is CORS?", endpoint="summarize", **base).startswith("summarize:")

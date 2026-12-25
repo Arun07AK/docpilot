@@ -44,6 +44,11 @@ async def test_postgres_chunk_upsert_is_idempotent():
     n1 = await repo.save_chunks(cs, 999)
     n2 = await repo.save_chunks(cs, 999)
     assert n1 == n2 >= 3
+    # Short sections give the same chunk at 256 and 512 tokens. The size ingested last owns the row.
+    await repo.save_chunks(cs[:2], 998)
+    async with repo.pool.acquire() as con:
+        rows = await con.fetch("SELECT chunk_tokens FROM chunks WHERE id LIKE $1 ORDER BY id", f"{tag}%")
+    assert [r["chunk_tokens"] for r in rows] == [998, 998, 999]
     async with repo.pool.acquire() as con:
         await con.execute("DELETE FROM documents WHERE path LIKE 'itest/%'")  # cascades to chunks
     await repo.close()

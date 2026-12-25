@@ -39,10 +39,13 @@ ON CONFLICT (path) DO UPDATE SET title = EXCLUDED.title, ingested_at = now()
 RETURNING id
 """
 
+# A section short enough for one chunk gives the same chunk (same id) at every chunk size.
+# The table holds one row per id, so that row belongs to the size ingested last.
 INSERT_CHUNKS_SQL = """
 INSERT INTO chunks (id, document_id, heading_path, chunk_index, chunk_tokens, token_count, content_hash)
 SELECT * FROM unnest($1::text[], $2::bigint[], $3::text[], $4::int[], $5::int[], $6::int[], $7::text[])
-ON CONFLICT (content_hash, chunk_tokens) DO NOTHING
+ON CONFLICT (id) DO UPDATE SET chunk_tokens = EXCLUDED.chunk_tokens
+WHERE chunks.chunk_tokens <> EXCLUDED.chunk_tokens
 """
 
 LOG_SQL = """
@@ -80,13 +83,13 @@ class Repo(BaseRepo):
 
     async def healthy(self) -> bool:
         try:
-            async with self.pool.acquire() as con:
-                return await con.fetchval("SELECT 1") == 1
+            async with self.pool.acquire(timeout=1) as con:
+                return await con.fetchval("SELECT 1", timeout=1) == 1
         except Exception:
             return False
 
     async def log_query(self, **r) -> None:
-        async with self.pool.acquire() as con:
+        async with self.pool.acquire(timeout=5) as con:  # drop the row rather than queue forever
             await con.execute(LOG_SQL, r["request_id"], r["endpoint"], r["question"], r["latency_ms"],
                               r["cache_hit"], r.get("refused", False), r.get("rewrites", 0),
                               r.get("prompt_tokens", 0), r.get("completion_tokens", 0),

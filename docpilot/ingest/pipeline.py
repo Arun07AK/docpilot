@@ -72,6 +72,14 @@ def discover(corpus_dir: Path | None = None) -> list[tuple[Path, str, Path | Non
     return found
 
 
+def section_order(doc_path: str, corpus_dir: Path | None = None) -> dict[str, int]:
+    """Heading path -> position on the page, read from the source page. Empty if the page isn't there."""
+    for path, doc, src in discover(corpus_dir):
+        if doc == doc_path:
+            return {s.heading_path: i for i, s in enumerate(parse_markdown(path, doc, src))}
+    return {}
+
+
 def process_file(task: FileTask) -> tuple[int, list[Chunk]]:
     """Runs inside a pool worker: parse one file, chunk every section."""
     sections = parse_markdown(task.path, task.doc_path, task.docs_src)
@@ -141,6 +149,8 @@ async def ingest(store, embedder, chunk_tokens: int | None = None, overlap: int 
         store.add(new, vectors)
         store.persist()
         stats.timings["index_s"] = time.perf_counter() - t1
+    elif stale:  # only deletions: save them, or the deleted docs come back on restart
+        store.persist()
     if on_chunks is not None:
         res = on_chunks(chunks)
         if asyncio.iscoroutine(res):

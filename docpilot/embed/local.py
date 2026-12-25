@@ -11,9 +11,11 @@ import asyncio
 import threading
 
 import numpy as np
+import structlog
 
 from docpilot.embed.base import Embedder
 
+log = structlog.get_logger()
 _models: dict[str, object] = {}
 _lock = threading.Lock()
 
@@ -21,10 +23,30 @@ _lock = threading.Lock()
 def _load(name: str):
     with _lock:
         if name not in _models:
-            from sentence_transformers import SentenceTransformer
-
-            _models[name] = SentenceTransformer(name, device="cpu")
+            _models[name] = _open(name)
         return _models[name]
+
+
+# Without these the model can still load, but as a different one: no sentence_bert_config.json means a
+# 512-token window instead of 256, so different vectors. Missing weights or pooling files raise instead.
+_NEEDED = ("modules.json", "sentence_bert_config.json", "tokenizer.json", "tokenizer_config.json")
+
+
+def _open(name: str):
+    """Load from the local Hugging Face cache when it is complete, otherwise through the Hub.
+
+    By default every load asks the Hub about files it already has, so a restart with no network
+    spent 70 s on retries before using the cache.
+    """
+    from huggingface_hub import try_to_load_from_cache
+    from sentence_transformers import SentenceTransformer
+
+    try:
+        if all(isinstance(try_to_load_from_cache(name, f), str) for f in _NEEDED):
+            return SentenceTransformer(name, device="cpu", local_files_only=True)
+    except Exception as exc:  # half-downloaded cache, or `name` is a local folder: take the normal path
+        log.info("embed.cache_incomplete", model=name, error=type(exc).__name__)
+    return SentenceTransformer(name, device="cpu")
 
 
 class LocalEmbedder(Embedder):
