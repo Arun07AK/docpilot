@@ -84,7 +84,9 @@ class DocPilot:
                 "rewrites": state.get("rewrites", 0), "trace": state.get("trace", []), "cached": False,
                 "usage": {"prompt_tokens": state.get("prompt_tokens", 0),
                           "completion_tokens": state.get("completion_tokens", 0)}}
-        if use_cache:
+        # a refusal caused by an LLM error is not an answer: caching it would outlive the outage by an hour
+        failed = body["refused"] and any(s.get("error") for s in body["trace"])
+        if use_cache and not failed:
             await self._store("ask", question, body)
         return Result(body, False, (time.perf_counter() - t0) * 1000, body["usage"]["prompt_tokens"],
                       body["usage"]["completion_tokens"], body["refused"], body["rewrites"],

@@ -103,6 +103,20 @@ def test_summarize_and_extract_with_scripted_llm(client, monkeypatch):
     again = client.post("/summarize", json={"doc_path": "fastapi/tutorial/cors.md"})
     assert again.headers["x-cache"] == "HIT"
 
+    # an LLM outage refuses, but that refusal is not cached: once the LLM is back, so is the answer
+    async def down(*a, **k):
+        raise TimeoutError("openai slow")
+
+    monkeypatch.setattr(llm, "complete_json", down)
+    monkeypatch.setattr(llm, "complete", down)
+    q = {"question": "cors middleware"}
+    assert client.post("/ask", json=q).json()["refused"] is True
+    outs += [{"relevant": [1], "sufficient": True, "missing": ""},
+             {"sufficient": True, "answer": "Add CORSMiddleware [1].", "citations": [1]}]
+    monkeypatch.setattr(llm, "complete_json", complete_json)
+    assert client.post("/ask", json=q).json()["answer"] == "Add CORSMiddleware [1]."
+    assert client.post("/ask", json=q).headers["x-cache"] == "HIT"
+
 
 def test_documents_lists_docs_with_sections(client):
     docs = client.get("/documents").json()
