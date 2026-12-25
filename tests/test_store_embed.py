@@ -58,6 +58,15 @@ def test_by_doc_orders_sections_and_filters_by_heading(store):
     assert [h.meta["heading_path"] for h in store.by_doc("x.md", "X > b")] == ["X > b", "X > b > c"]
 
 
+def test_version_follows_the_indexed_text(store):
+    store.add([_chunk(0)], _vecs(2)[:1])
+    one = store.version()
+    store.add([_chunk(1)], _vecs(2)[1:])
+    two = store.version()
+    store.delete([_chunk(1).id])
+    assert store.version() == one != two
+
+
 def test_faiss_persists_and_reloads(tmp_path):
     s = FaissStore(tmp_path / "f")
     v = _vecs(6)

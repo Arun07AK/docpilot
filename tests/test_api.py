@@ -179,14 +179,15 @@ def test_ingest_runs_in_background_and_reports_incremental_result(client):
 async def test_only_one_ingest_runs_at_a_time(mini_corpus, tmp_path, fake_embedder, monkeypatch):
     finish = asyncio.Event()
 
-    async def slow_ingest(*a, **k):
+    async def slow_ingest(*a, on_progress, **k):
+        on_progress("parse", {})
         await finish.wait()
         return IngestStats()
 
     monkeypatch.setattr(pipeline, "ingest", slow_ingest)
     app = create_app(DocPilot(FaissStore(tmp_path / "idx"), fake_embedder, MemoryCache(), MemoryRepo()))
     async with app.router.lifespan_context(app), httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            transport=httpx.ASGITransport(app=app), base_url="http://test") as c, asyncio.timeout(60):
         posts = {asyncio.create_task(c.post("/ingest", json={})) for _ in range(3)}
         refused = set()
         while len(refused) < 2:  # the accepted one can't answer here: its job is held open above
@@ -196,10 +197,15 @@ async def test_only_one_ingest_runs_at_a_time(mini_corpus, tmp_path, fake_embedd
         assert [r.result().status_code for r in refused] == [409, 409]
         (running,) = app.state.svc.jobs
         assert all(running in r.result().json()["detail"] for r in refused)
+        while app.state.svc.jobs[running]["status"] != "running":
+            await asyncio.sleep(0)
+        assert (await c.post("/ingest", json={})).status_code == 409
 
+        posts.pop().cancel()  # cancelled, then finished: neither blocks the next one
+        while app.state.svc.jobs[running]["status"] == "running":
+            await asyncio.sleep(0)
         finish.set()
-        assert (await posts.pop()).json()["job_id"] == running
-        assert (await c.post("/ingest", json={})).status_code == 202  # finished: the next one may start
+        assert [(await c.post("/ingest", json={})).status_code for _ in range(2)] == [202, 202]
 
 
 def test_changed_docs_or_top_k_are_answered_fresh(client, mini_corpus, monkeypatch):
