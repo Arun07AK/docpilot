@@ -19,6 +19,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from docpilot.agent import llm
 from docpilot.agent.prompts import EXTRACT_SCHEMAS
@@ -103,12 +104,13 @@ def create_app(svc: DocPilot | None = None) -> FastAPI:
                 latency_ms=r.latency_ms, cache_hit=r.cache_hit, refused=r.refused, rewrites=r.rewrites,
                 prompt_tokens=r.prompt_tokens, completion_tokens=r.completion_tokens,
                 top_k_ids=r.top_k_ids, backend=S(request).store.name)
-        except Exception as exc:  # the log must never break an answer
+        except Exception as exc:  # the log must never break an answer (or delay it: runs after the response)
             log.warning("db.log_failed", error=type(exc).__name__)
 
-    def respond(request: Request, r: Result) -> JSONResponse:
+    def respond(request: Request, endpoint: str, text: str, r: Result) -> JSONResponse:
         body = {**r.body, "latency_ms": round(r.latency_ms, 1), "request_id": request.state.request_id}
-        return JSONResponse(body, headers={"x-cache": "HIT" if r.cache_hit else "MISS"})
+        return JSONResponse(body, headers={"x-cache": "HIT" if r.cache_hit else "MISS"},
+                            background=BackgroundTask(log_query, request, endpoint, text, r))
 
     # ------------------------------------------------------------------ pages
     @app.get("/", include_in_schema=False)
@@ -127,13 +129,13 @@ def create_app(svc: DocPilot | None = None) -> FastAPI:
     @app.post("/ask")
     async def ask(body: AskIn, request: Request):
         r = await S(request).ask(body.question, body.use_cache)
-        await log_query(request, "ask", body.question, r)
-        return respond(request, r)
+        return respond(request, "ask", body.question, r)
 
     @app.post("/ask/stream")
     async def ask_stream(body: AskIn, request: Request):
         """Server-Sent Events: one `step` event per graph node, then a `result` event."""
         q: asyncio.Queue = asyncio.Queue()
+        answered: list[Result] = []
 
         async def on_step(step: dict):
             await q.put(("step", step))
@@ -141,7 +143,7 @@ def create_app(svc: DocPilot | None = None) -> FastAPI:
         async def run():
             try:
                 r = await S(request).ask(body.question, body.use_cache, on_step=on_step)
-                await log_query(request, "ask", body.question, r)
+                answered.append(r)
                 await q.put(("result", {**r.body, "latency_ms": round(r.latency_ms, 1),
                                         "request_id": request.state.request_id}))
             except Exception as exc:
@@ -159,7 +161,11 @@ def create_app(svc: DocPilot | None = None) -> FastAPI:
                 if not task.done():
                     task.cancel()
 
-        return StreamingResponse(events(), media_type="text/event-stream",
+        async def log_answered():
+            for r in answered:
+                await log_query(request, "ask", body.question, r)
+
+        return StreamingResponse(events(), media_type="text/event-stream", background=BackgroundTask(log_answered),
                                  headers={"cache-control": "no-cache", "x-accel-buffering": "no"})
 
     # ------------------------------------------------------ summarize/extract
@@ -171,8 +177,7 @@ def create_app(svc: DocPilot | None = None) -> FastAPI:
             raise HTTPException(404, str(e).strip("'"))
         except RuntimeError as e:
             raise HTTPException(503, str(e))
-        await log_query(request, "summarize", f"{body.doc_path} > {body.heading or ''}", r)
-        return respond(request, r)
+        return respond(request, "summarize", f"{body.doc_path} > {body.heading or ''}", r)
 
     @app.get("/extract/schemas")
     async def extract_schemas():
@@ -188,8 +193,7 @@ def create_app(svc: DocPilot | None = None) -> FastAPI:
             raise HTTPException(422, str(e))
         except RuntimeError as e:
             raise HTTPException(503, str(e))
-        await log_query(request, "extract", body.query or f"{body.doc_path} > {body.heading or ''}", r)
-        return respond(request, r)
+        return respond(request, "extract", body.query or f"{body.doc_path} > {body.heading or ''}", r)
 
     @app.get("/documents")
     async def documents(request: Request):

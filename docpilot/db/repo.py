@@ -80,13 +80,13 @@ class Repo(BaseRepo):
 
     async def healthy(self) -> bool:
         try:
-            async with self.pool.acquire() as con:
-                return await con.fetchval("SELECT 1") == 1
+            async with self.pool.acquire(timeout=1) as con:
+                return await con.fetchval("SELECT 1", timeout=1) == 1
         except Exception:
             return False
 
     async def log_query(self, **r) -> None:
-        async with self.pool.acquire() as con:
+        async with self.pool.acquire(timeout=5) as con:  # drop the row rather than queue forever
             await con.execute(LOG_SQL, r["request_id"], r["endpoint"], r["question"], r["latency_ms"],
                               r["cache_hit"], r.get("refused", False), r.get("rewrites", 0),
                               r.get("prompt_tokens", 0), r.get("completion_tokens", 0),

@@ -53,6 +53,25 @@ def test_ask_miss_then_hit_and_query_log(client):
     assert [r["cache_hit"] for r in rows] == [False, True]
     assert rows[0]["top_k_ids"] and rows[0]["backend"] == "faiss"
 
+    # the row is written after the answer is sent, so a stalled database cannot hold the answer back
+    order = []
+
+    async def log_query(**row):
+        order.append("log")
+
+    async def app(scope, receive, send):
+        async def spy(msg):
+            if msg["type"] == "http.response.body" and msg.get("body"):
+                order.append("sent")
+            await send(msg)
+        await client.app(scope, receive, spy)
+
+    client.svc.repo.log_query = log_query
+    for path in ("/ask", "/ask/stream"):
+        order.clear()
+        assert TestClient(app).post(path, json={**q, "use_cache": False}).status_code == 200
+        assert order[-1] == "log" and order.count("log") == 1 and "sent" in order, path
+
 
 def test_ask_validation_error(client):
     assert client.post("/ask", json={"question": "?"}).status_code == 422
